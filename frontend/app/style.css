@@ -1,0 +1,132 @@
+@tailwind base;
+@tailwind utilities;
+body {
+  background: #0b1017;
+  color: #edf2f8;
+  font: 15px system-ui;
+}
+main {
+  width: min(1240px, 94%);
+  margin: auto;
+  padding-bottom: 48px;
+}
+header {
+  border-bottom: 1px solid #27303a;
+  padding: 21px 0;
+}
+i,
+.up {
+  color: #56dfb1;
+}
+.down {
+  color: #ff887e;
+}
+label {
+  color: #efc679;
+  background: #30291e;
+  border-radius: 6px;
+  padding: 7px 12px;
+  font: bold 12px monospace;
+}
+h1 {
+  font: bold 34px system-ui;
+  letter-spacing: -1px;
+  margin-top: 34px;
+}
+h2 {
+  font-size: 19px;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+small,
+p,
+.titles,
+aside span {
+  color: #99a9ba;
+}
+small {
+  display: block;
+  font-size: 12px;
+  line-height: 1.6;
+}
+p {
+  margin: 8px 0 16px;
+  line-height: 1.6;
+}
+nav button,
+input,
+article,
+aside {
+  background: #131b25;
+  border: 1px solid #263342;
+  border-radius: 12px;
+}
+nav button,
+input {
+  padding: 9px 16px;
+  border-radius: 8px;
+}
+input {
+  margin-left: auto;
+}
+button:hover {
+  background: #1c2938;
+}
+nav [aria-pressed="true"] {
+  background: #56dfb1;
+  color: #10251e;
+}
+section {
+  display: grid;
+  grid-template-columns: 1.38fr 1fr;
+  gap: 20px;
+  align-items: start;
+}
+article {
+  overflow: auto;
+}
+.line {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr 1.35fr 0.45fr;
+  width: 100%;
+  min-width: 460px;
+  text-align: left;
+  padding: 17px;
+  align-items: center;
+  border-bottom: 1px solid #233040;
+  font-variant-numeric: tabular-nums;
+}
+.line[aria-pressed="true"] {
+  background: #172e31;
+  box-shadow: inset 3px 0 #56dfb1;
+}
+.titles {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+aside {
+  padding: 22px;
+}
+svg {
+  width: 100%;
+  margin: 14px 0;
+}
+hr {
+  border-color: #2b3846;
+  margin: 20px 0;
+}
+strong {
+  font: 600 19px monospace;
+}
+@media (max-width: 920px) {
+  section {
+    grid-template-columns: 100%;
+  }
+  input {
+    margin: 0;
+  }
+  .line {
+    font-size: 13px;
+  }
+}

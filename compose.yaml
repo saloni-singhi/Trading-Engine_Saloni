@@ -1,0 +1,12 @@
+services:
+  scanner:
+    build: .
+    environment:
+      DATABASE_URL: sqlite:////data/scanner.db
+    ports: ["127.0.0.1:8000:8000"]
+    volumes: ["scans:/data"]
+  dashboard:
+    build: frontend
+    ports: ["127.0.0.1:3000:3000"]
+volumes:
+  scans:
