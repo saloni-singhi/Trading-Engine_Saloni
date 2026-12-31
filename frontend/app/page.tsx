@@ -12,6 +12,8 @@ type Bar = {
 type Row = {
   symbol: string;
   market: string;
+  expiry?: string;
+  quote?: { price: number; timestamp: number };
   candles: Bar[];
   score: number | null;
   status: string;
@@ -98,6 +100,14 @@ function Detail({ row: r }: { row: Row }) {
         <h2>{r.symbol}</h2>
         <span>{r.market} · 1m</span>
       </div>
+      {r.expiry && (
+        <p>
+          Expiry {r.expiry} · {r.quote
+            ? "LTP ₹" + fmt(r.quote.price) + " at " + clock(r.quote.timestamp / 1000) + " UTC"
+            : "No fresh quote"}
+          {r.candles.length > 0 && <small>Last close {new Date(r.candles.at(-1)!.end * 1000).toISOString()}</small>}
+        </p>
+      )}
       <Chart bars={r.candles} />
       <hr />
       <h2>
@@ -220,7 +230,7 @@ export default function Page() {
         · 1 minute closes
       </p>
       <nav className="flex gap-2 flex-wrap my-6">
-        {["All", "Crypto", "Index", "MCX"].map((m) => (
+        {(data?.feed === "angel" ? ["All", "NFO", "MCX"] : ["All", "Crypto", "Index", "MCX"]).map((m) => (
           <button key={m} aria-pressed={market === m} onClick={() => select(m)}>
             {m}
           </button>
@@ -251,7 +261,9 @@ export default function Page() {
                 {r.symbol}
                 <small>{r.market}</small>
               </b>
-              <span>{fmt(r.candles.at(-1)?.close)}</span>
+              <span>{fmt(r.candles.at(-1)?.close)}
+                {r.expiry && <small>LTP {fmt(r.quote?.price)}</small>}
+              </span>
               <span
                 className={
                   r.direction === "Long" ? "up" : r.direction ? "down" : ""

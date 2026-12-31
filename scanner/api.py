@@ -12,12 +12,13 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from sqlalchemy import create_engine, text
 from websockets.exceptions import WebSocketException
 
+from . import angel
 from .engine import scan
 from .providers import UNIVERSE, Binance, demo
 from .timeframes import contiguous, resample
 
 FEED = os.getenv("FEED", "demo")
-if FEED not in ("demo", "binance"):
+if FEED not in ("demo", "binance", "angel"):
     raise ValueError("Unknown FEED")
 
 
@@ -85,13 +86,43 @@ async def ingest(app):
             delay = min(delay * 2, 60)
 
 
+def universe_for(state):
+    if FEED == "angel":
+        return [(c.symbol, c.exchange, None, None, None, None) for c in state.contracts]
+    return UNIVERSE if FEED == "demo" else UNIVERSE[:3]
+
+
 def snapshot(app, now):
     rows = []
-    for i, instrument in enumerate(UNIVERSE if FEED == "demo" else UNIVERSE[:3]):
+    for i, instrument in enumerate(universe_for(app.state)):
         bars = (
             demo(i, now) if FEED == "demo" else app.state.history.get(instrument[0], [])
         )
-        rows.append(scan(instrument, bars, now, FEED))
+        if FEED != "angel":
+            rows.append(scan(instrument, bars, now, FEED))
+            continue
+        state = app.state
+        contract = state.contracts[i]
+        symbol = contract.symbol
+        latest = list(angel.runs(bars))[-1] if bars else []
+        row = scan(instrument, latest, now, FEED)
+        row["expiry"] = contract.expiry.isoformat()
+        quote = state.quotes.get(symbol)
+        if not contract.active(now):
+            row["status"] = "Expired"
+        else:
+            if quote and -1000 < now * 1000 - quote["timestamp"] < 30000:
+                row["quote"] = quote
+            status = state.rest_status or state.history_status.get(
+                symbol, "Loading history"
+            )
+            if status != "Available":
+                row["status"] = status
+            elif latest and now - latest[-1].end >= 75:
+                row["status"] = "Historical only"
+            else:
+                row["status"] = "Observation only"
+        rows.append(row)
     rows.sort(key=lambda row: row["score"] or 0, reverse=True)
     return {"feed": FEED, "connection": app.state.connection, "now": now, "rows": rows}
 
@@ -129,8 +160,21 @@ async def lifespan(app):
         )
     app.state.history = {}
     app.state.connection = "Simulated" if FEED == "demo" else "Connecting"
+    if FEED == "angel":
+        app.state.contracts = angel.watchlist(os.getenv("ANGEL_CONTRACTS", ""))
+        app.state.quotes = {}
+        app.state.history_status = {}
+        app.state.rest_status = None
     app.state.data = snapshot(app, int(time.time()))
     tasks = [asyncio.create_task(refresh(app))]
+    if FEED == "angel":
+        provider = angel.SmartAPI(app.state.contracts)
+        tasks.extend(
+            [
+                asyncio.create_task(provider.poll(app.state)),
+                asyncio.create_task(provider.stream(app.state)),
+            ]
+        )
     if FEED == "binance":
         tasks.extend(
             [asyncio.create_task(ingest(app)), asyncio.create_task(backfill(app))]
@@ -150,13 +194,17 @@ app = FastAPI(lifespan=lifespan)
 @app.get("/history/{symbol}")
 async def history(symbol: str, minutes: Literal["1", "5", "15"] = "1"):
     now = int(time.time())
-    universe = UNIVERSE if FEED == "demo" else UNIVERSE[:3]
+    universe = universe_for(app.state)
     for i, instrument in enumerate(universe):
         if instrument[0] == symbol:
             bars = demo(i, now) if FEED == "demo" else app.state.history.get(symbol, [])
-            if not bars or not contiguous(bars):
+            if not bars or (FEED != "angel" and not contiguous(bars)):
                 raise HTTPException(503, "History incomplete")
-            series = resample(bars, int(minutes))
+            series = (
+                angel.history_frames(bars, int(minutes))
+                if FEED == "angel"
+                else resample(bars, int(minutes))
+            )
             return dict(
                 source=FEED,
                 symbol=symbol,

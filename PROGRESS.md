@@ -7,3 +7,7 @@ The cloud proxy rejected Binance REST and WebSocket probes with HTTP 403. The op
 ## Phase 2 development
 
 PR #1 merged. Added Binance REST history, stream reconciliation, a rolling history endpoint and closed 1m, 5m and 15m analysis. The 12 backend tests include simulated REST and WebSocket inputs, both directions, gaps and alignment conflicts. The frontend test and production build passed. Actual live startup saw proxy failures for all three symbols and withheld signals. Next verify external access and data freshness, then add exchange eligibility checks. No order routing.
+
+## Angel One integration
+
+Added session-based NFO and MCX history and LTP subscriptions with explicit watchlists. Simulated REST, binary packet, API and browser checks passed. The proxy still rejected Binance REST and streaming with HTTP 403 and blocked both Angel One hosts before authentication. No Angel One session was configured. Live access, contract mapping and price units remain unverified.

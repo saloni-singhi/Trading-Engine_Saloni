@@ -32,6 +32,21 @@ Export overrides from .env.example in your shell. No dotenv loader is required. 
 
 GET /history/BTCUSDT?minutes=5 returns the current in-memory history and a freshness flag. Supported intervals are 1, 5 and 15 minutes. Only complete UTC windows are included. The dashboard shows EMA trend and RSI for each available interval. The demo plan requires matching 5m and 15m trends in the proposed direction.
 
-Angel One is an interface only. No credentials required or consumed.
 
 See ARCHITECTURE.md for assumptions and PROGRESS.md for limits.
+## Angel One observation mode
+
+Use a private backend with an existing SmartAPI session and authorized data access. Default DEMO needs no credentials. Set FEED=angel and export these variables in the backend process only. Keep credentials out of chat, Git, web clients and logs. Do not enable HTTP or WebSocket debug logging.
+
+| Variable | Purpose |
+| --- | --- |
+| ANGEL_CONTRACTS | Comma-separated EXCHANGE:TRADINGSYMBOL:SYMBOLTOKEN:YYYY-MM-DD entries for 1–10 active contracts |
+| ANGEL_API_KEY, ANGEL_JWT | API key and current session JWT for both interfaces |
+| ANGEL_CLIENT_CODE, ANGEL_FEED_TOKEN | Client code and session feed token for live quotes |
+| ANGEL_LOCAL_IP, ANGEL_PUBLIC_IP, ANGEL_MAC_ADDRESS | Actual authorized client network details for historical REST requests |
+
+Use exact symbols, tokens and expiry dates from the current Angel One instrument master. Use NFO for NSE derivatives and MCX for commodity derivatives. Verify mappings manually before each rollover. The adapter trusts those mappings. Never provide a password, PIN or TOTP seed to this application. Refresh expired sessions externally and restart the backend. HTTPS proxy placeholders may be unusable for WebSocket headers. Use a trusted runtime supporting both protocols.
+
+Start the backend and frontend as above. Inspect /scan and /history/{symbol}?minutes=5 using the configured trading symbol. Check the feed, exchange, expiry, last close date and quote timestamp against your authorized data source. The health freshness flag measures the scanner loop only. An active exchange subscription requires recent ticks. A waiting row or a historical chart alone cannot establish that live data works.
+
+Reference implementations are Angel One's [SmartConnect](https://github.com/angel-one/smartapi-python/blob/main/SmartApi/smartConnect.py) and [SmartWebSocketV2](https://github.com/angel-one/smartapi-python/blob/main/SmartApi/smartWebSocketV2.py).

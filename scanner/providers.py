@@ -28,13 +28,6 @@ class Bar(BaseModel, allow_inf_nan=False):
         return self
 
 
-class AngelOne(Protocol):
-    async def history(
-        self, exchange: str, token: str, start: int, end: int
-    ) -> list[Bar]: ...
-    async def subscribe(self, exchange: str, tokens: list[str]): ...
-
-
 class Crypto(Protocol):
     async def history(self, symbol: str, now: int) -> list[Bar]: ...
     async def stream(self, publish): ...

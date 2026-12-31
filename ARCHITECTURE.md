@@ -13,3 +13,9 @@ Entry uses the last close. The stop and suggested trail distance are twice ATR. 
 DEMO alone normalizes the six implemented weights over 70 points. Trend and directional RSI contribute 15 each. Candle direction, above-average volume, net reward and higher timeframe alignment contribute 10 each. SMC, derivatives and ML are unavailable. Rounded scores at 90, 80, 70 and 60 map to exceptional, strong, qualified and watchlist. Lower values mean no trade. Plans appear only at 70 or above. This experimental scale cannot be compared to a fully populated score.
 
 Each higher timeframe needs at least 21 completed bars. EMA9 above EMA21 marks an uptrend and below marks a downtrend. A flat or opposing confirmation blocks the plan regardless of its score. Historical REST data replaces overlapping minutes and retains newer stream closes only when continuous.
+
+## Angel One
+
+The separate angel feed uses the historical candle endpoint and WebSocket V2 LTP subscriptions only. Session acquisition stays outside the process. REST queries the preceding seven days for the most recent 500 completed one-minute candles, pacing requests across contracts and refreshing near minute boundaries. Interpret naive starts as IST. Skip zero-volume minutes and split discontinuous runs before aggregation. The chart and indicators use the most recent run. History can return multiple runs. No filler candles, exchange calendar or automatic rollover.
+
+Live mode decodes the 51-byte little-endian LTP packet for segment 2 or 5, maps by segment and token, and assumes integer paise. Reject unrequested, expired, out-of-order or stale observations. Quotes age out after 30 seconds at snapshot time. Never infer candle volume from LTP or use these prices for orders. Verify packet scaling and timestamps against live entitlements before relying on the display. Sessions do not auto-renew. No live-mode trade plans.
