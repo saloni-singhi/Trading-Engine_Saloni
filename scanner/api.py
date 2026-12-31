@@ -10,11 +10,12 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from sqlalchemy import create_engine, text
 from websockets.exceptions import WebSocketException
 
+from . import live
 from .engine import scan
 from .providers import UNIVERSE, Binance, demo
 
 FEED = os.getenv("FEED", "demo")
-if FEED not in ("demo", "binance"):
+if FEED not in ("demo", "binance", "live"):
     raise ValueError("Unknown FEED")
 
 
@@ -42,6 +43,8 @@ async def ingest(app):
 
 
 def snapshot(app, now):
+    if FEED == "live":
+        return app.state.scanner.snapshot(now)
     rows = []
     for i, instrument in enumerate(UNIVERSE if FEED == "demo" else UNIVERSE[:3]):
         bars = (
@@ -57,7 +60,7 @@ async def refresh(app):
         data = snapshot(app, int(time.time()))
         with app.state.db.begin() as conn:
             for row in data["rows"]:
-                if row["time"]:
+                if row.get("time"):
                     conn.execute(
                         text(
                             "INSERT INTO scans VALUES (:source,:symbol,:time,:payload) "
@@ -83,10 +86,19 @@ async def lifespan(app):
         conn.exec_driver_sql(
             (Path(__file__).parents[1] / "migrations/001.sql").read_text()
         )
+        for statement in (
+            (Path(__file__).parents[1] / "migrations/002.sql").read_text().split(";")
+        ):
+            if statement.strip():
+                conn.exec_driver_sql(statement)
+    if FEED == "live":
+        app.state.scanner = live.Scanner(app.state.db, live.settings())
     app.state.history = {}
     app.state.connection = "Simulated" if FEED == "demo" else "Connecting"
     app.state.data = snapshot(app, int(time.time()))
     tasks = [asyncio.create_task(refresh(app))]
+    if FEED == "live":
+        tasks.append(asyncio.create_task(app.state.scanner.run()))
     if FEED == "binance":
         tasks.append(asyncio.create_task(ingest(app)))
     try:
@@ -101,8 +113,43 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan)
 
 
+@app.get("/signals")
+def signals(limit: int = 100):
+    return live.history(app.state.db, min(500, max(1, limit)))
+
+
+@app.get("/events")
+def events(signal_id: str):
+    with app.state.db.connect() as conn:
+        return [
+            dict(r)
+            for r in conn.execute(
+                text(
+                    "SELECT observed,status,price FROM crypto_events WHERE signal_id=:id ORDER BY seq"
+                ),
+                {"id": signal_id},
+            ).mappings()
+        ]
+
+
 @app.get("/health")
 def health():
+    data = app.state.data
+    if FEED == "live":
+        now = time.time()
+        return {
+            "feed": FEED,
+            "exchange": data["venue"],
+            "transport": data["transport"],
+            "connection": data["connection"],
+            "fresh": bool(
+                data["lastUpdate"]
+                and now - data["lastUpdate"] < 15
+                and now - data["now"] < 10
+            ),
+            "last_update": data["lastUpdate"],
+            "scanned": data["scanned"],
+        }
     return {
         "feed": FEED,
         "fresh": time.time() - app.state.data["now"] < 10,

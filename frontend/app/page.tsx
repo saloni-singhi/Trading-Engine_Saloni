@@ -2,13 +2,8 @@
 import { useState, useEffect } from "react";
 import { filterRows } from "../filter";
 
-type Bar = {
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-  end: number;
-};
+import { Chart, type Bar } from "./chart";
+import { Live, type Feed } from "./live";
 type Row = {
   symbol: string;
   market: string;
@@ -35,59 +30,6 @@ type Data = { feed: string; connection: string; now: number; rows: Row[] };
 const fmt = (v?: number) =>
   v?.toLocaleString("en-US", { maximumFractionDigits: 3 }) ?? "—";
 const clock = (t: number) => new Date(t * 1000).toISOString().slice(11, 19);
-
-function Chart({ bars }: { bars: Bar[] }) {
-  const [index, hover] = useState(-1);
-  if (!bars.length) return <p>Awaiting first close</p>;
-  const lo = Math.min(...bars.map((b) => b.low)),
-    hi = Math.max(...bars.map((b) => b.high));
-  const y = (v: number) => 165 - (155 * (v - lo)) / (hi - lo || 1);
-  const bar = bars[index] ?? bars[bars.length - 1];
-  return (
-    <>
-      <svg
-        viewBox="0 0 480 180"
-        onMouseLeave={() => hover(-1)}
-        aria-label="One minute candles"
-      >
-        {[10, 61, 113, 165].map((h) => (
-          <path key={h} d={"M0 " + h + "H480"} stroke="#29333f" />
-        ))}
-        {bars.map((b, i) => (
-          <g
-            key={b.end}
-            transform={"translate(" + (i * 10 + 5) + " 0)"}
-            fill={b.close >= b.open ? "#56dfb1" : "#ff887e"}
-            onMouseEnter={() => hover(i)}
-          >
-            <rect
-              x="-5"
-              width="10"
-              height="180"
-              fill={index === i ? "#ffffff18" : "transparent"}
-            />
-            <rect
-              x="-0.6"
-              width="1.2"
-              y={y(b.high)}
-              height={y(b.low) - y(b.high)}
-            />
-            <rect
-              x="-3"
-              width="6"
-              y={y(Math.max(b.open, b.close))}
-              height={Math.max(1, Math.abs(y(b.open) - y(b.close)))}
-            />
-          </g>
-        ))}
-      </svg>
-      <small>
-        {clock(bar.end)} UTC · O {fmt(bar.open)} H {fmt(bar.high)} L{" "}
-        {fmt(bar.low)} C {fmt(bar.close)}
-      </small>
-    </>
-  );
-}
 
 function Detail({ row: r }: { row: Row }) {
   const t = r.trade;
@@ -185,6 +127,7 @@ export default function Page() {
       socket.close();
     };
   }, []);
+  if (data?.feed === "live") return <Live data={data as unknown as Feed} />;
   const rows = filterRows(data?.rows ?? [], market, query);
   const active = rows.find((r) => r.symbol === symbol) ?? rows[0];
   return (
