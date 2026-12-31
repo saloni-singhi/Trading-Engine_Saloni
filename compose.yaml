@@ -2,6 +2,10 @@ services:
   scanner:
     build: .
     environment:
+      FEED: ${FEED:-demo}
+      CRYPTO_PROVIDERS: ${CRYPTO_PROVIDERS:-bybit,binance,kraken}
+      CRYPTO_MARKET: ${CRYPTO_MARKET:-spot}
+      CRYPTO_TOP: ${CRYPTO_TOP:-50}
       DATABASE_URL: sqlite:////data/scanner.db
     ports: ["127.0.0.1:8000:8000"]
     volumes: ["scans:/data"]

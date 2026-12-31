@@ -130,3 +130,15 @@ strong {
     font-size: 13px;
   }
 }
+select {
+  background: #131b25;
+  color: #edf2f8;
+  border: 1px solid #263342;
+  padding: 9px 12px;
+  border-radius: 8px;
+}
+.line > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding-right: 6px;
+}
