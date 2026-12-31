@@ -4,6 +4,7 @@ import { ranked, type Filters, type Candidate } from "../filter";
 
 type Signal = Candidate & {
   id: string;
+  reason?: string;
   venue: string;
   market: string;
   time: number;
@@ -36,6 +37,7 @@ type Quote = {
   stamp: number;
 };
 type Instrument = {
+  transport: string;
   symbol: string;
   quote: Quote | null;
   charts: Record<string, Bar[]>;
@@ -43,6 +45,7 @@ type Instrument = {
   status: string;
 };
 export type Feed = {
+  transport: string;
   venue: string | null;
   market: string;
   lastUpdate: number | null;
@@ -110,7 +113,7 @@ function Details({
             Math.max(0, Math.floor(now - q.stamp)) +
             "s old"
           : "Quote unavailable"}{" "}
-        · {r.status}
+        · {r.transport} · {r.status}
       </small>
       <Chart
         bars={r.charts[style] ?? []}
@@ -218,7 +221,14 @@ export function Live({ data: d }: { data: Feed }) {
         <b className="text-xl">
           <i>◢</i> Meridian
         </b>
-        <label>{online ? "LIVE" : "OFFLINE"} / PAPER ONLY</label>
+        <label>
+          {online
+            ? "LIVE · " + d.transport
+            : d.transport === "STALE"
+              ? "STALE"
+              : "OFFLINE"}{" "}
+          / PAPER ONLY
+        </label>
         <small>
           {d.venue?.toUpperCase()} · {d.market} · {d.connection}
         </small>
@@ -231,8 +241,10 @@ export function Live({ data: d }: { data: Feed }) {
         <small>
           Last market update{" "}
           {d.lastUpdate ? clock(d.lastUpdate) + " UTC" : "unavailable"} ·{" "}
-          {d.venue === "kraken" ? "USD" : "USDT"} · Signals track sampled quotes
-          only
+          {d.venue === "kraken" ? "USD" : "USDT"} ·{" "}
+          {d.rows.filter((r) => r.transport === "STREAMING").length} streaming ·{" "}
+          {d.rows.filter((r) => r.transport === "POLLING").length} polling. REST
+          samples may miss price crossings.
         </small>
       </p>
       <nav className="flex gap-2 flex-wrap my-6">
@@ -283,7 +295,7 @@ export function Live({ data: d }: { data: Feed }) {
           {d.recent.map((s) => (
             <p key={s.id}>
               {clock(s.time)} UTC · {s.venue} {s.market} · {s.symbol}{" "}
-              {s.direction} · {s.style} · {s.strategy} · {s.status}
+              {s.direction} · {s.style} · {s.strategy} · {s.status} {s.reason}
             </p>
           ))}
         </article>

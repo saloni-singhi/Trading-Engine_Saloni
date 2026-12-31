@@ -129,7 +129,14 @@ def test_rules_and_indicators(side):
 @pytest.mark.parametrize("side", [1, -1])
 @pytest.mark.parametrize("style", STYLES)
 def test_math_and_lifecycle(side, style):
-    s = evaluate("bybit", quote(), style, bundle(side), NOW, CFG)
+    s = evaluate(
+        "bybit",
+        quote(),
+        style,
+        bundle(side),
+        NOW,
+        Settings(market="perpetual") if side == -1 else CFG,
+    )
     assert s["side"] == side and s["score"] == 100
     assert s["stop"] == 100 - side * 2
     assert s["targets"] == [100 + side * i for i in (2, 4, 6)]

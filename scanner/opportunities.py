@@ -7,7 +7,13 @@ from .strategies import indicators, pullback
 
 STYLES = {"Scalping": (1, 3, 5), "Intraday": (5, 15, 30), "Swing": (60, 240, 1440)}
 HOLD = {"Scalping": 900, "Intraday": 21600, "Swing": 604800}
-TERMINAL = {"Target 3 reached", "Stop-loss triggered", "Invalidated", "Expired"}
+TERMINAL = {
+    "Uncertain",
+    "Target 3 reached",
+    "Stop-loss triggered",
+    "Invalidated",
+    "Expired",
+}
 
 
 def group(bars, source, target):
@@ -102,6 +108,8 @@ def evaluate(venue, quote, style, data, now, cfg):
     bars, stats = data[minutes[0]]
     last = bars[-1]
     side = 1 if stats["fast"] > stats["slow"] else -1
+    if cfg.market == "spot" and side < 0:
+        return None
     if any(side * (data[m][1]["fast"] - data[m][1]["slow"]) <= 0 for m in minutes):
         return None
     matches = {
@@ -176,7 +184,7 @@ def evaluate(venue, quote, style, data, now, cfg):
     }
 
 
-def advance(signal, quote, now, cfg, aligned=True):
+def advance(signal, quote, now, cfg, aligned=True, *, ordered_book=False):
     """Return ordered transitions for one new observation. Never infer unseen fills."""
     if signal["status"] in TERMINAL:
         return []
@@ -193,7 +201,8 @@ def advance(signal, quote, now, cfg, aligned=True):
         not quote
         or quote.symbol != signal["symbol"]
         or not -2 <= now - quote.stamp < 15
-        or quote.stamp <= signal["lastQuote"]
+        or quote.stamp < signal["lastQuote"]
+        or (quote.stamp == signal["lastQuote"] and not ordered_book)
     ):
         return []
     signal["lastQuote"] = quote.stamp

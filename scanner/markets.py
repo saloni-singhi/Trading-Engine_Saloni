@@ -11,6 +11,8 @@ from .providers import Bar
 
 
 class Settings(BaseModel, allow_inf_nan=False):
+    streaming: bool = True
+    symbols: str = ""
     providers: str = "bybit,binance,kraken"
     market: str = Field(default="spot", pattern="^(spot|perpetual)$")
     top: int = Field(default=50, ge=1, le=50)
@@ -27,6 +29,20 @@ class Settings(BaseModel, allow_inf_nan=False):
     strategies: str = (
         "EMA pullback,VWAP retest,Volume breakout,Breakout retest,RSI momentum"
     )
+
+    def wants(self, venue, symbol):
+        if not self.symbols.strip():
+            return True
+        for asset in self.symbols.upper().split(","):
+            asset = asset.strip()
+            name = (
+                ("XBT" if asset == "BTC" else asset) + "USD"
+                if venue == "kraken"
+                else asset + "USDT"
+            )
+            if symbol == name:
+                return True
+        return False
 
     def venues(self):
         names = list(dict.fromkeys(n.strip() for n in self.providers.split(",")))

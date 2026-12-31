@@ -140,6 +140,7 @@ def health():
         return {
             "feed": FEED,
             "exchange": data["venue"],
+            "transport": data["transport"],
             "connection": data["connection"],
             "fresh": bool(
                 data["lastUpdate"]

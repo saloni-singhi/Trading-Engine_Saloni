@@ -6,8 +6,9 @@ import time
 import httpx
 from sqlalchemy import text
 
-from .markets import Exchange, RateLimited, Settings
+from .markets import Exchange, Quote, RateLimited, Settings
 from .opportunities import STYLES, TERMINAL, advance, evaluate, frames
+from .streaming import stream
 
 ERRORS = (
     httpx.HTTPError,
@@ -65,6 +66,14 @@ def persist(conn, signal, events, price, new=False):
     return True
 
 
+def observed_price(signal, quote, events):
+    if not quote or not events or events == ["Expired"]:
+        return None
+    if events[0] == "Entry triggered":
+        return quote.ask if signal["side"] == 1 else quote.bid
+    return quote.bid if signal["side"] == 1 else quote.ask
+
+
 class Scanner:
     def __init__(self, db, cfg):
         self.db = db
@@ -79,8 +88,11 @@ class Scanner:
                 self.open[signal["id"].rsplit("/", 1)[0]] = signal
         self.reset(None, "Connecting")
         self.retry = {}
+        self.restored = True
 
     def reset(self, venue, status):
+        self.streamed = {}
+        self.trades = {}
         self.venue = venue
         self.status = status
         self.quotes = {}
@@ -91,6 +103,104 @@ class Scanner:
         self.tick = 0
         self.last_history = 0
 
+    def interrupt(self, key, reason, now):
+        s = self.open.pop(key)
+        status = "Uncertain" if "triggered" in s else "Invalidated"
+        s.update(status=status, updated=now, uncertain=True, reason=reason)
+        with self.db.begin() as conn:
+            persist(conn, s, [status], None)
+
+    def disconnect(self, reason, all_symbols=False):
+        for key, s in list(self.open.items()):
+            if (
+                s["venue"] == self.venue
+                and s["market"] == self.cfg.market
+                and (all_symbols or s["symbol"] in self.streamed)
+            ):
+                self.interrupt(key, reason, int(time.time()))
+        self.streamed.clear()
+        self.trades.clear()
+
+    def closed(self, symbol, bar):
+        cache = self.cache.get(symbol, {})
+        bars = cache.get(1, [])
+        # REST supplies the seed and repairs gaps. Do not splice across missing bars.
+        if bars and bar.end == bars[-1].end + 60:
+            cache[1] = (bars + [bar])[-500:]
+            self.data[symbol] = frames(cache)
+            self.last_history = time.time()
+
+    def best(self, symbol, now):
+        q = self.streamed.get(symbol)
+        if q and -2 <= now - q.stamp < 15:
+            base = self.quotes.get(symbol)
+            if base and base.stamp > q.stamp + 3:
+                return base, "POLLING"
+            return q, "STREAMING"
+        q = self.quotes.get(symbol)
+        if q and -2 <= now - q.stamp < 15:
+            return q, "POLLING"
+        return None, "STALE" if q or symbol in self.streamed else "OFFLINE"
+
+    def observe(self, symbol, channel, stamp, values, now):
+        base = self.quotes.get(symbol)
+        if not base or now - base.stamp >= 30:
+            return
+        if channel == "trade":
+            if 0 < values < float("inf") and stamp >= base.stamp:
+                self.trades[symbol] = (stamp, values)
+            return
+        old = self.streamed.get(symbol)
+        if stamp < base.stamp or (old and stamp < old.stamp):
+            return
+        bid, bsize, ask, asize = map(float, values)
+        if not 0 < bid < ask or min(bsize, asize) <= 0:
+            return
+        trade_time, price = self.trades.get(symbol, (base.stamp, base.price))
+        if trade_time < base.stamp:
+            trade_time, price = base.stamp, base.price
+        if now - trade_time >= 15:
+            return
+        q = Quote(
+            **(
+                base.model_dump()
+                | {
+                    "bid": bid,
+                    "ask": ask,
+                    "depth": min(bid * bsize, ask * asize),
+                    "stamp": stamp,
+                    "price": price,
+                }
+            )
+        )
+        self.streamed[symbol] = q
+        self.tick = max(self.tick, stamp)
+        data = self.data.get(symbol, {})
+        for style, intervals in STYLES.items():
+            key = f"{self.venue}/{self.cfg.market}/{symbol}/{style}"
+            s = self.open.get(key)
+            if not s:
+                continue
+            if stamp - s["lastQuote"] >= 15:
+                self.interrupt(key, "Quote gap", int(now))
+                continue
+            if "triggered" not in s and not all(
+                m in data and data[m][0][-1].end == int(now) // (m * 60) * m * 60
+                for m in intervals
+            ):
+                continue
+            aligned = all(
+                m in data and s["side"] * (data[m][1]["fast"] - data[m][1]["slow"]) > 0
+                for m in intervals
+            )
+            previous = s["trailing"]
+            events = advance(s, q, int(now), self.cfg, aligned, ordered_book=True)
+            if events or previous != s["trailing"]:
+                with self.db.begin() as conn:
+                    persist(conn, s, events, observed_price(s, q, events))
+            if s["status"] in TERMINAL:
+                del self.open[key]
+
     def update(self, quotes, now):
         self.quotes = {
             q.symbol: q
@@ -98,9 +208,11 @@ class Scanner:
             if q.symbol not in self.quotes or q.stamp >= self.quotes[q.symbol].stamp
         }
         if not self.symbols or now - self.ranked >= 900:
-            self.symbols = [q.symbol for q in quotes if q.eligible(now, self.cfg)][
-                : self.cfg.top
-            ]
+            self.symbols = [
+                q.symbol
+                for q in quotes
+                if self.cfg.wants(self.venue, q.symbol) and q.eligible(now, self.cfg)
+            ][: self.cfg.top]
             self.ranked = now
             if not self.symbols:
                 raise ValueError("No liquid books")
@@ -163,7 +275,10 @@ class Scanner:
                 bars = await provider.history(symbol, m)
                 if len(bars) < 22:
                     raise ValueError("Insufficient history")
-                self.cache.setdefault(symbol, {})[m] = bars
+                existing = self.cache.setdefault(symbol, {}).get(m, [])
+                if existing and existing[-1].end > bars[-1].end:
+                    continue
+                self.cache[symbol][m] = bars
                 self.data[symbol] = frames(self.cache[symbol])
                 if m == 1:
                     self.last_history = time.time()
@@ -207,6 +322,8 @@ class Scanner:
                         asyncio.create_task(fn(provider))
                         for fn in (self.prices, self.load)
                     ]
+                    if self.cfg.streaming:
+                        jobs.append(asyncio.create_task(stream(self, provider)))
                     try:
                         done, _ = await asyncio.wait(
                             jobs, return_when=asyncio.FIRST_EXCEPTION
@@ -215,6 +332,7 @@ class Scanner:
                             job.result()
                     except RateLimited as exc:
                         self.retry[name] = time.time() + exc.delay
+                        self.disconnect("Rate limited", True)
                         self.reset(name, "Rate limited")
                     except ERRORS as exc:
                         status = (
@@ -225,6 +343,7 @@ class Scanner:
                         self.retry[name] = time.time() + (
                             900 if status in (403, 451) else 30
                         )
+                        self.disconnect("Provider interruption", True)
                         self.reset(
                             name,
                             "Unavailable • "
@@ -246,9 +365,17 @@ class Scanner:
         rows = []
         current = {}
         prefix = f"{self.venue}/{cfg.market}/"
+        for key, s in list(self.open.items()):
+            if (
+                self.restored
+                or now - s["lastQuote"] >= 15
+                or (s["market"] == "spot" and s["side"] < 0)
+            ):
+                self.interrupt(key, "Restart or missing market data", now)
+        self.restored = False
         with self.db.begin() as conn:
             for key, s in list(self.open.items()):
-                q = self.quotes.get(s["symbol"]) if key.startswith(prefix) else None
+                q = self.best(s["symbol"], now)[0] if key.startswith(prefix) else None
                 data = self.data.get(s["symbol"], {})
                 intervals = STYLES[s["style"]]
                 ready = all(
@@ -275,20 +402,29 @@ class Scanner:
                         conn,
                         s,
                         events,
-                        q.price if q and events != ["Expired"] else None,
+                        observed_price(s, q, events),
                     )
                 if key.startswith(prefix) and not replaced:
                     current[key] = s
                 if s["status"] in TERMINAL:
                     del self.open[key]
             for symbol in self.tracked():
-                q = self.quotes.get(symbol)
+                q, transport = self.best(symbol, now)
                 data = self.data.get(symbol, {})
                 fresh = q is not None and -2 <= now - q.stamp < 15
+                if fresh and symbol in self.trades:
+                    ts, last = self.trades[symbol]
+                    if ts > q.stamp and 0 <= now - ts < 15:
+                        q = q.model_copy(update={"price": last})
                 eligible = fresh and q.eligible(now, cfg)
                 row = {
                     "symbol": symbol,
                     "market": "Crypto",
+                    "ready": all(
+                        m in data and data[m][0][-1].end == now // (m * 60) * m * 60
+                        for m in (1, 3, 5, 15, 30, 60, 240, 1440)
+                    ),
+                    "transport": transport,
                     "quote": q.model_dump() | {"spread": q.spread} if fresh else None,
                     "status": "Stale quote"
                     if not fresh
@@ -307,6 +443,8 @@ class Scanner:
                     key = prefix + symbol + "/" + style
                     if key not in current and eligible and symbol in self.symbols:
                         candidate = evaluate(self.venue, q, style, data, now, cfg)
+                        if candidate:
+                            candidate["transport"] = transport
                         if candidate and persist(
                             conn, candidate, [candidate["status"]], q.price, new=True
                         ):
@@ -330,13 +468,21 @@ class Scanner:
             key=lambda r: max([s["score"] for s in r["signals"]], default=0),
             reverse=True,
         )
+        modes = {r["transport"] for r in rows}
+        transport = next(
+            (v for v in ("STREAMING", "POLLING", "STALE") if v in modes), "OFFLINE"
+        )
         return {
+            "transport": transport,
             "feed": "live",
             "venue": self.venue,
             "market": cfg.market,
             "connection": self.status,
             "now": now,
-            "lastUpdate": self.tick or None,
+            "lastUpdate": max(
+                [r["quote"]["stamp"] for r in rows if r["quote"]],
+                default=self.tick or None,
+            ),
             "recent": history(self.db, 20),
             "rows": rows,
             "scanned": sum(r["status"] == "Scanning" for r in rows),
