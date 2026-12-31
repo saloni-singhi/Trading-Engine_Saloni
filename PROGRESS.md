@@ -9,3 +9,5 @@ The cloud proxy rejected Binance REST and WebSocket probes with HTTP 403. The op
 Branched from main at fa0e564. Added public Bybit and Binance spot/perpetual feeds and Kraken spot, top-50 ranking, three styles, five deterministic rules, quote-side monitoring, SQLite event history and dashboard controls. CoinDCX was evaluated only. Default DEMO and the legacy observation feed are preserved.
 
 Validation used 33 passing backend tests and 3 passing frontend tests, a production build and Chromium checks for offline behavior, a controlled WebSocket fixture, and the existing seven-row DEMO. Fixture checks include adapters, OHLCV, risk, signal state, duplicate suppression and failover. Real public checks for Binance spot and perpetuals, Bybit spot and perpetuals, Kraken and CoinDCX all failed at the cloud proxy with HTTP 403. Zero live instruments verified. No exchange response, trading performance or order execution is claimed.
+
+Both Docker production images built successfully using the optional compose.build-ca.yaml mount for the trusted host CA bundle. The original cloud build failed certificate validation without that mount.
