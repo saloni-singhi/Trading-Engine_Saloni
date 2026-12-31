@@ -60,7 +60,7 @@ def watchlist(value):
     return items
 
 
-def parse_bars(rows, now):
+def parse_bars(rows, now, minutes=1, exchange="NFO"):
     result = {}
     for stamp, opening, high, low, close, volume in rows:
         start = datetime.fromisoformat(stamp)
@@ -68,7 +68,18 @@ def parse_bars(rows, now):
             start = start.replace(tzinfo=IST)
         if start.second or start.microsecond:
             raise ValueError("Misaligned candle")
-        end = int(start.timestamp()) + 60
+        local = start.astimezone(IST)
+        if minutes == 1440:
+            from .filters import MCX_END
+
+            close = (
+                MCX_END
+                if exchange == "MCX"
+                else datetime.strptime("15:30", "%H:%M").time()
+            )
+            end = int(datetime.combine(local.date(), close, IST).timestamp())
+        else:
+            end = int(start.timestamp()) + minutes * 60
         if end <= now and float(volume) != 0:
             result[end] = Bar(
                 end=end, open=opening, high=high, low=low, close=close, volume=volume
@@ -126,7 +137,7 @@ class SmartAPI:
             )
         }
 
-    async def history(self, client, contract, now):
+    async def history(self, client, contract, now, minutes=1):
         def local(t):
             return datetime.fromtimestamp(t, IST).strftime("%Y-%m-%d %H:%M")
 
@@ -143,8 +154,10 @@ class SmartAPI:
             json={
                 "exchange": contract.exchange,
                 "symboltoken": contract.token,
-                "interval": "ONE_MINUTE",
-                "fromdate": local(now - 7 * 86400),
+                "interval": {1: "ONE_MINUTE", 30: "THIRTY_MINUTE", 1440: "ONE_DAY"}[
+                    minutes
+                ],
+                "fromdate": local(now - {1: 7, 30: 60, 1440: 300}[minutes] * 86400),
                 "todate": local(now - 60),
             },
         )
@@ -156,7 +169,7 @@ class SmartAPI:
             if body.get("errorcode") in ("AG8001", "AG8002", "AG8003", "AB1010"):
                 raise SessionExpired
             raise ValueError("History rejected")
-        return parse_bars(body["data"] or [], now)
+        return parse_bars(body["data"] or [], now, minutes, contract.exchange)
 
     async def poll(self, state):
         if not all([self.key, self.jwt, *self.network.values()]):
@@ -190,6 +203,38 @@ class SmartAPI:
                         state.history_status[c.symbol] = "History unavailable"
                     await asyncio.sleep(1)
                 await asyncio.sleep(62 - time.time() % 60)
+
+    async def longer(self, state):
+        from .horizons import indian_frames
+
+        if not all([self.key, self.jwt, *self.network.values()]):
+            return
+        async with httpx.AsyncClient(timeout=15) as client:
+            while True:
+                for c in self.contracts:
+                    if not c.active(time.time()):
+                        continue
+                    now = int(time.time())
+                    try:
+                        halves = await self.history(client, c, now, 30)
+                        await asyncio.sleep(1)
+                        days = await self.history(client, c, now, 1440)
+                        state.extended[c.symbol] = indian_frames(
+                            halves, days, c.exchange, now
+                        )
+                    except SessionExpired:
+                        return
+                    except (
+                        httpx.HTTPError,
+                        ValueError,
+                        KeyError,
+                        TypeError,
+                        AttributeError,
+                        OverflowError,
+                    ):
+                        state.extended.pop(c.symbol, None)
+                    await asyncio.sleep(1)
+                await asyncio.sleep(905 - time.time() % 900)
 
     async def subscribe(self, state):
         lookup = {

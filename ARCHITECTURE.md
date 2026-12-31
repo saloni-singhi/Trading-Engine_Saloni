@@ -4,7 +4,7 @@ FastAPI lifespan owns the scanner and optional crypto stream. The demo provider 
 
 ## One-minute scalping model
 
-At least 60 contiguous bars are required. Future closes and ages of 75 seconds or more fail. Demo assumes continuous sessions, no expiry and an empty portfolio. All contract sizes and the 83 INR conversion per USDT are synthetic. No eligibility assumptions transfer to live markets.
+At least 60 contiguous bars are required. Future closes and ages of 75 seconds or more fail. Demo generates continuous candles but screens by market session, no expiry and an empty portfolio. All contract sizes and the 83 INR conversion per USDT are synthetic. No eligibility assumptions transfer to live markets.
 
 The first matching rule wins. Breakout requires a close beyond the prior 20-bar range with at least 1.1 times average volume. Pullback requires a touch and recovery of EMA9 in the EMA9/21 trend. Momentum requires that trend, a directional close and RSI at least 60 or at most 40. RSI and ATR use simple 14-period windows. These are directional trend hypotheses without a separate regime classifier.
 
@@ -16,6 +16,10 @@ Each higher timeframe needs at least 21 completed bars. EMA9 above EMA21 marks a
 
 ## Angel One
 
-The separate angel feed uses the historical candle endpoint and WebSocket V2 LTP subscriptions only. Session acquisition stays outside the process. REST queries the preceding seven days for the most recent 500 completed one-minute candles, pacing requests across contracts and refreshing near minute boundaries. Interpret naive starts as IST. Skip zero-volume minutes and split discontinuous runs before aggregation. The chart and indicators use the most recent run. History can return multiple runs. No filler candles, exchange calendar or automatic rollover.
+The separate angel feed uses the historical candle endpoint and WebSocket V2 LTP subscriptions only. Session acquisition stays outside the process. REST queries the preceding seven days for the most recent 500 completed one-minute candles, pacing requests across contracts and refreshing near minute boundaries. Interpret naive starts as IST. Skip zero-volume minutes and split discontinuous runs before aggregation. The chart and indicators use the most recent run. History can return multiple runs. No filler candles. Automatic rollover is opt-in.
 
 Live mode decodes the 51-byte little-endian LTP packet for segment 2 or 5, maps by segment and token, and assumes integer paise. Reject unrequested, expired, out-of-order or stale observations. Quotes age out after 30 seconds at snapshot time. Never infer candle volume from LTP or use these prices for orders. Verify packet scaling and timestamps against live entitlements before relying on the display. Sessions do not auto-renew. No live-mode trade plans.
+
+## Longer intervals
+
+Demo bars use the same tick formula evaluated in minute blocks. Binance uses native intervals aligned to UTC with Monday weekly boundaries. Angel One additionally requests 30-minute and daily data, builds complete 1h and 4h windows anchored at the IST open, and groups completed five-session weeks. Short weeks and partial windows are excluded. No cross-contract stitching. Stale higher intervals are omitted from trend summaries. The session and volume filter precedes demo scoring. No live provider can produce an order or a trade plan.

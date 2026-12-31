@@ -12,6 +12,8 @@ type Bar = {
 type Row = {
   symbol: string;
   market: string;
+  filter?: string;
+  modes?: Record<string, string>;
   expiry?: string;
   quote?: { price: number; timestamp: number };
   candles: Bar[];
@@ -92,8 +94,13 @@ function Chart({ bars }: { bars: Bar[] }) {
   );
 }
 
-function Detail({ row: r }: { row: Row }) {
-  const t = r.trade;
+function Detail({ row: r, view }: { row: Row; view: string }) {
+  const intervals: Record<string, string[]> = {
+    Scalping: ["1m", "5m", "15m"],
+    Intraday: ["5m", "15m", "30m", "1h"],
+    Swing: ["1h", "4h", "1d", "1w"],
+  };
+  const t = view === "Scalping" ? r.trade : undefined;
   return (
     <aside>
       <div className="flex justify-between">
@@ -102,32 +109,62 @@ function Detail({ row: r }: { row: Row }) {
       </div>
       {r.expiry && (
         <p>
-          Expiry {r.expiry} · {r.quote
-            ? "LTP ₹" + fmt(r.quote.price) + " at " + clock(r.quote.timestamp / 1000) + " UTC"
+          Expiry {r.expiry} ·{" "}
+          {r.quote
+            ? "LTP ₹" +
+              fmt(r.quote.price) +
+              " at " +
+              clock(r.quote.timestamp / 1000) +
+              " UTC"
             : "No fresh quote"}
-          {r.candles.length > 0 && <small>Last close {new Date(r.candles.at(-1)!.end * 1000).toISOString()}</small>}
+          {r.candles.length > 0 && (
+            <small>
+              Last close {new Date(r.candles.at(-1)!.end * 1000).toISOString()}
+            </small>
+          )}
         </p>
       )}
       <Chart bars={r.candles} />
       <hr />
       <h2>
-        {r.direction} {r.strategy} · {r.status}
+        {view === "Scalping"
+          ? [r.direction, r.strategy, r.status].filter(Boolean).join(" · ")
+          : view + " trend · " + (r.modes?.[view] ?? "Incomplete")}
       </h2>
-      <p>
-        RSI {fmt(r.rsi)}　 ATR {fmt(r.atr)}
-      </p>
-      {r.frames && (
-        <div className="grid grid-cols-3 gap-2 my-4" aria-label="Closed candle trends">
-          {Object.entries(r.frames).map(([interval, frame]) => (
-            <div key={interval}>
-              <b>{interval} · {frame.trend}</b>
-              <small>RSI {fmt(frame.rsi)}</small>
-              <small>{clock(frame.end)} UTC</small>
-            </div>
-          ))}
-        </div>
+      <p>Session & volume · {r.filter ?? "Unavailable"}</p>
+      {view !== "Scalping" && (
+        <small>Trend research only. Chart above shows one-minute closes.</small>
       )}
-      {r.checks && (
+      <div
+        className="grid grid-cols-3 gap-2 my-4"
+        aria-label="Closed candle trends"
+      >
+        {intervals[view].map((interval) => {
+          const frame = r.frames?.[interval];
+          return (
+            <div key={interval}>
+              <b>
+                {interval} · {frame?.trend ?? "—"}
+              </b>
+              {frame ? (
+                <>
+                  <small>RSI {fmt(frame.rsi)}</small>
+                  <small>
+                    {new Date(frame.end * 1000)
+                      .toISOString()
+                      .slice(0, 16)
+                      .replace("T", " ")}{" "}
+                    UTC
+                  </small>
+                </>
+              ) : (
+                <small>Unavailable</small>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {view === "Scalping" && r.checks && (
         <p>
           {Object.entries(r.checks).map(([k, v]) => (
             <span key={k} className={v ? "up" : ""}>
@@ -161,8 +198,9 @@ function Detail({ row: r }: { row: Row }) {
         </>
       )}
       <small>
-        Research score only. No calibrated probabilities, ML, derivatives or SMC.
-        Plans require matching 5m and 15m trends. Stops cannot guarantee a loss limit.
+        Research score only. No calibrated probabilities, ML, derivatives or
+        SMC. Plans require matching 5m and 15m trends. Stops cannot guarantee a
+        loss limit.
       </small>
     </aside>
   );
@@ -170,6 +208,8 @@ function Detail({ row: r }: { row: Row }) {
 
 export default function Page() {
   const [data, set] = useState<Data>(),
+    [view, setView] = useState("Scalping"),
+    [passed, setPassed] = useState(false),
     [market, select] = useState("All"),
     [query, search] = useState(""),
     [symbol, pick] = useState("");
@@ -207,7 +247,9 @@ export default function Page() {
       socket.close();
     };
   }, []);
-  const rows = filterRows(data?.rows ?? [], market, query);
+  const rows = filterRows(data?.rows ?? [], market, query).filter(
+    (r) => !passed || r.filter === "Passed",
+  );
   const active = rows.find((r) => r.symbol === symbol) ?? rows[0];
   return (
     <main>
@@ -230,7 +272,10 @@ export default function Page() {
         · 1 minute closes
       </p>
       <nav className="flex gap-2 flex-wrap my-6">
-        {(data?.feed === "angel" ? ["All", "NFO", "MCX"] : ["All", "Crypto", "Index", "MCX"]).map((m) => (
+        {(data?.feed === "angel"
+          ? ["All", "NFO", "MCX"]
+          : ["All", "Crypto", "Index", "MCX"]
+        ).map((m) => (
           <button key={m} aria-pressed={market === m} onClick={() => select(m)}>
             {m}
           </button>
@@ -242,13 +287,31 @@ export default function Page() {
           onChange={(e) => search(e.target.value)}
         />
       </nav>
+      <nav className="flex gap-2 mb-4 flex-wrap" aria-label="Analysis horizon">
+        {["Scalping", "Intraday", "Swing"].map((name) => (
+          <button
+            key={name}
+            aria-pressed={view === name}
+            onClick={() => setView(name)}
+          >
+            {name}
+          </button>
+        ))}
+        <button
+          className="ml-auto"
+          aria-pressed={passed}
+          onClick={() => setPassed(!passed)}
+        >
+          Session & volume passed only
+        </button>
+      </nav>
       <section>
         <article>
           <div className="line titles">
             <span>Instrument</span>
             <span>Close</span>
-            <span>Setup</span>
-            <span>Score</span>
+            <span>{view === "Scalping" ? "Setup" : view}</span>
+            <span>{view === "Scalping" ? "Score" : "Trend"}</span>
           </div>
           {rows.map((r) => (
             <button
@@ -261,18 +324,31 @@ export default function Page() {
                 {r.symbol}
                 <small>{r.market}</small>
               </b>
-              <span>{fmt(r.candles.at(-1)?.close)}
+              <span>
+                {fmt(r.candles.at(-1)?.close)}
                 {r.expiry && <small>LTP {fmt(r.quote?.price)}</small>}
               </span>
-              <span
-                className={
-                  r.direction === "Long" ? "up" : r.direction ? "down" : ""
-                }
-              >
-                {r.direction ?? "—"} {r.strategy}
-                <small>{r.status}</small>
-              </span>
-              <b>{r.score ?? "—"}</b>
+              {view === "Scalping" ? (
+                <>
+                  <span
+                    className={
+                      r.direction === "Long" ? "up" : r.direction ? "down" : ""
+                    }
+                  >
+                    {r.direction ?? "—"} {r.strategy}
+                    <small>{r.status}</small>
+                  </span>
+                  <b>{r.score ?? "—"}</b>
+                </>
+              ) : (
+                <>
+                  <span>
+                    {r.filter}
+                    <small>{r.status}</small>
+                  </span>
+                  <b>{r.modes?.[view] ?? "—"}</b>
+                </>
+              )}
             </button>
           ))}
           {!rows.length && (
@@ -281,7 +357,7 @@ export default function Page() {
             </p>
           )}
         </article>
-        {active && <Detail row={active} />}
+        {active && <Detail row={active} view={view} />}
       </section>
     </main>
   );

@@ -99,14 +99,18 @@ def closed_bar(k):
 
 
 class Binance:
-    async def history(self, symbol, now):
-        boundary = now // 60 * 60000
+    async def history(self, symbol, now, minutes=1):
+        from .horizons import LABELS
+        from .horizons import boundary as floor
+
+        duration = minutes * 60000
+        boundary = floor(now, minutes) * 1000
         async with httpx.AsyncClient(timeout=10) as client:
             response = await client.get(
                 "https://api.binance.com/api/v3/klines",
                 params={
                     "symbol": symbol,
-                    "interval": "1m",
+                    "interval": LABELS.get(minutes, "1m"),
                     "limit": 500,
                     "endTime": boundary - 1,
                 },
@@ -115,7 +119,10 @@ class Binance:
             bars = []
             for row in response.json():
                 start, opening, high, low, close, volume, end = row[:7]
-                if start % 60000 or end != start + 59999:
+                if (
+                    start != floor(start // 1000, minutes) * 1000
+                    or end != start + duration - 1
+                ):
                     raise ValueError("Malformed minute candle")
                 if end < boundary:
                     bars.append(
@@ -130,8 +137,10 @@ class Binance:
                     )
             return bars
 
-    async def stream(self, publish):
-        streams = "/".join(s.lower() + "@kline_1m" for s, *_ in UNIVERSE[:3])
+    async def stream(self, publish, instruments=None):
+        streams = "/".join(
+            s.lower() + "@kline_1m" for s, *_ in (instruments or UNIVERSE[:3])
+        )
         async with connect(
             "wss://stream.binance.com:9443/stream?streams=" + streams, open_timeout=8
         ) as socket:
