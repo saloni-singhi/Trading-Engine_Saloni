@@ -45,12 +45,12 @@ def test_risk():
 
 
 def test_gates():
-    bars = [aggregate(NOW + (t - 59) * 60, [(100 + t, 1000)]) for t in range(60)]
+    bars = [aggregate(NOW + (t - 359) * 60, [(100 + t, 1000)]) for t in range(360)]
 
     def check(series=bars, now=NOW, **options):
         return scan(UNIVERSE[0], series, now, **options)
 
-    assert check()["trade"]["entry"] == 159
+    assert check()["trade"]["entry"] == 459
     for row in [
         check(now=NOW + 75),
         check(now=NOW - 1),

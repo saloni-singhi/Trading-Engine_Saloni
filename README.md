@@ -28,6 +28,10 @@ Stop the development UI before running the production server. Optional container
 
 ## Configuration
 
-Export overrides from .env.example in your shell. No dotenv loader is required. The first startup applies migrations/001.sql. Use a single backend process. Set FEED=binance only to experiment with public closed candles. This requires WebSocket access to stream.binance.com on port 9443, waits for 60 consecutive closes for indicators and never generates eligible signals. No fallback or history backfill. Angel One is an interface only. No credentials required or consumed.
+Export overrides from .env.example in your shell. No dotenv loader is required. The first startup applies migrations/001.sql. Use a single backend process. Set FEED=binance only to experiment with public closed candles. This uses HTTPS at api.binance.com for up to 500 closed minutes per symbol and WebSockets at stream.binance.com on port 9443 for new closes. Missing or stale history triggers another REST check every 30 seconds. Live data is observation-only and never falls back to synthetic prices. The feed status describes the WebSocket. Check each symbol for freshness separately.
+
+GET /history/BTCUSDT?minutes=5 returns the current in-memory history and a freshness flag. Supported intervals are 1, 5 and 15 minutes. Only complete UTC windows are included. The dashboard shows EMA trend and RSI for each available interval. The demo plan requires matching 5m and 15m trends in the proposed direction.
+
+Angel One is an interface only. No credentials required or consumed.
 
 See ARCHITECTURE.md for assumptions and PROGRESS.md for limits.

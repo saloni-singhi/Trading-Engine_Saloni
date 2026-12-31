@@ -17,6 +17,7 @@ type Row = {
   status: string;
   direction?: string;
   strategy?: string;
+  frames?: Record<string, { trend: string; rsi: number; end: number }>;
   rsi?: number;
   atr?: number;
   checks?: Record<string, boolean>;
@@ -105,6 +106,17 @@ function Detail({ row: r }: { row: Row }) {
       <p>
         RSI {fmt(r.rsi)}　 ATR {fmt(r.atr)}
       </p>
+      {r.frames && (
+        <div className="grid grid-cols-3 gap-2 my-4" aria-label="Closed candle trends">
+          {Object.entries(r.frames).map(([interval, frame]) => (
+            <div key={interval}>
+              <b>{interval} · {frame.trend}</b>
+              <small>RSI {fmt(frame.rsi)}</small>
+              <small>{clock(frame.end)} UTC</small>
+            </div>
+          ))}
+        </div>
+      )}
       {r.checks && (
         <p>
           {Object.entries(r.checks).map(([k, v]) => (
@@ -139,8 +151,8 @@ function Detail({ row: r }: { row: Row }) {
         </>
       )}
       <small>
-        Research score only. No calibrated probabilities, ML, derivatives, SMC
-        or higher timeframe checks. Stops cannot guarantee a loss limit.
+        Research score only. No calibrated probabilities, ML, derivatives or SMC.
+        Plans require matching 5m and 15m trends. Stops cannot guarantee a loss limit.
       </small>
     </aside>
   );

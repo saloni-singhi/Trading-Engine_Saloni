@@ -5,17 +5,61 @@ import os
 import time
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from typing import Literal
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+import httpx
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from sqlalchemy import create_engine, text
 from websockets.exceptions import WebSocketException
 
 from .engine import scan
 from .providers import UNIVERSE, Binance, demo
+from .timeframes import contiguous, resample
 
 FEED = os.getenv("FEED", "demo")
 if FEED not in ("demo", "binance"):
     raise ValueError("Unknown FEED")
+
+
+def merge_history(existing, fetched):
+    if not fetched or not contiguous(fetched):
+        raise ValueError("Missing or discontinuous history")
+    indexed = {b.end: b for b in fetched}
+    # Preserve any newer closes received while the REST request was pending.
+    indexed.update({b.end: b for b in existing if b.end > fetched[-1].end})
+    merged = [indexed[t] for t in sorted(indexed)[-500:]]
+    if not contiguous(merged):
+        raise ValueError("Gap between history and stream")
+    return merged
+
+
+async def backfill(app):
+    history = app.state.history
+    provider = Binance()
+    while True:
+        for symbol, *_ in UNIVERSE[:3]:
+            now = int(time.time())
+            series = history.get(symbol, [])
+            if (
+                len(series) >= 330
+                and contiguous(series)
+                and 0 <= now - series[-1].end < 75
+            ):
+                continue
+            try:
+                bars = await provider.history(symbol, now)
+                history[symbol] = merge_history(history.get(symbol, []), bars)
+            except (
+                httpx.HTTPError,
+                ValueError,
+                TypeError,
+                KeyError,
+                IndexError,
+            ) as error:
+                logging.getLogger(__name__).warning(
+                    "History unavailable %s %s", symbol, type(error).__name__
+                )
+        await asyncio.sleep(30)
 
 
 async def ingest(app):
@@ -25,7 +69,7 @@ async def ingest(app):
         series = history.setdefault(symbol, [])
         if not series or bar.end > series[-1].end:
             series.append(bar)
-            del series[:-100]
+            del series[:-500]
             app.state.connection = "Receiving closed candles"
 
     delay = 1
@@ -88,7 +132,9 @@ async def lifespan(app):
     app.state.data = snapshot(app, int(time.time()))
     tasks = [asyncio.create_task(refresh(app))]
     if FEED == "binance":
-        tasks.append(asyncio.create_task(ingest(app)))
+        tasks.extend(
+            [asyncio.create_task(ingest(app)), asyncio.create_task(backfill(app))]
+        )
     try:
         yield
     finally:
@@ -99,6 +145,26 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan)
+
+
+@app.get("/history/{symbol}")
+async def history(symbol: str, minutes: Literal["1", "5", "15"] = "1"):
+    now = int(time.time())
+    universe = UNIVERSE if FEED == "demo" else UNIVERSE[:3]
+    for i, instrument in enumerate(universe):
+        if instrument[0] == symbol:
+            bars = demo(i, now) if FEED == "demo" else app.state.history.get(symbol, [])
+            if not bars or not contiguous(bars):
+                raise HTTPException(503, "History incomplete")
+            series = resample(bars, int(minutes))
+            return dict(
+                source=FEED,
+                symbol=symbol,
+                minutes=int(minutes),
+                fresh=0 <= now - bars[-1].end < 75,
+                candles=series,
+            )
+    raise HTTPException(404, "Unknown symbol")
 
 
 @app.get("/health")
@@ -113,8 +179,6 @@ def health():
 @app.get("/scan")
 def current():
     if time.time() - app.state.data["now"] >= 10:
-        from fastapi import HTTPException
-
         raise HTTPException(503, "Scanner stalled")
     return app.state.data
 

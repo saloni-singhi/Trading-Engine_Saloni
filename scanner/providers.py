@@ -3,6 +3,7 @@ import json
 import math
 from typing import Protocol
 
+import httpx
 from pydantic import BaseModel, PositiveFloat, model_validator
 from websockets.asyncio.client import connect
 
@@ -35,6 +36,7 @@ class AngelOne(Protocol):
 
 
 class Crypto(Protocol):
+    async def history(self, symbol: str, now: int) -> list[Bar]: ...
     async def stream(self, publish): ...
 
 
@@ -66,7 +68,7 @@ def demo(index, now):
     _, _, base, drift, *_ = UNIVERSE[index]
     end = now // 60 * 60
     bars = []
-    for offset in range(-99, 1):
+    for offset in range(-499, 1):
         t = end // 60 + offset + index * 7
         price = base * (
             1
@@ -91,6 +93,8 @@ def demo(index, now):
 def closed_bar(k):
     if k["x"] is not True:
         return None
+    if (k["T"] + 1) % 60000:
+        raise ValueError("Unaligned close")
     return Bar(
         end=(k["T"] + 1) // 1000,
         open=k["o"],
@@ -102,6 +106,37 @@ def closed_bar(k):
 
 
 class Binance:
+    async def history(self, symbol, now):
+        boundary = now // 60 * 60000
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.get(
+                "https://api.binance.com/api/v3/klines",
+                params={
+                    "symbol": symbol,
+                    "interval": "1m",
+                    "limit": 500,
+                    "endTime": boundary - 1,
+                },
+            )
+            response.raise_for_status()
+            bars = []
+            for row in response.json():
+                start, opening, high, low, close, volume, end = row[:7]
+                if start % 60000 or end != start + 59999:
+                    raise ValueError("Malformed minute candle")
+                if end < boundary:
+                    bars.append(
+                        Bar(
+                            end=(end + 1) // 1000,
+                            open=opening,
+                            high=high,
+                            low=low,
+                            close=close,
+                            volume=volume,
+                        )
+                    )
+            return bars
+
     async def stream(self, publish):
         streams = "/".join(s.lower() + "@kline_1m" for s, *_ in UNIVERSE[:3])
         async with connect(
